@@ -15,7 +15,8 @@
  *   history shrunk toward the average (clamped 0.7-1.3x); the buffer is
  *   3-15%, growing with demand variability. The cap means the plan
  * never recommends cooking more than the kitchen already cooks on
- * average, so following it cannot increase leftovers versus today.
+ * average. That cap limits the recommendation; it is not a guarantee
+ * about future leftovers, which also depend on demand and execution.
  */
 (function (root, factory) {
   const api = factory();
@@ -26,6 +27,20 @@
 
   function round1(n) {
     return Math.round(n * 10) / 10;
+  }
+  const WEEKDAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  function isValidIsoDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const d = new Date(value + "T00:00:00Z");
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+  }
+  function addDaysIso(value, days) {
+    const d = new Date(value + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+  function weekdayOfIso(value) {
+    return WEEKDAYS[new Date(value + "T00:00:00Z").getUTCDay()];
   }
 
   // Minimal CSV splitter: handles quoted fields and commas inside quotes.
@@ -95,6 +110,10 @@
       const servedIn = hasServed ? Number(cells[idx.served]) : null;
       const leftoverIn = hasLeftover ? Number(cells[idx.leftover]) : null;
       const date = idx.date >= 0 ? (cells[idx.date] || "").trim() : "";
+      if (date && !isValidIsoDate(date)) {
+        errors.push("Line " + lineNo + " (" + dish + "): date must be a real YYYY-MM-DD date, row skipped.");
+        continue;
+      }
 
       if (!dish) { errors.push("Line " + lineNo + ": dish name is missing, row skipped."); continue; }
       if (!Number.isFinite(prepared)) {
@@ -138,7 +157,12 @@
    * Returns { dishes, totals } with dishes ranked by leftover rate,
    * worst first. Ties break on leftover kg, then name.
    */
-  function analyse(rows) {
+  function analyse(rows, options) {
+    const sourceLabel = (options && options.sourceLabel) || "User-provided records";
+    const validDates = [...new Set(rows.map((r) => r.date).filter(isValidIsoDate))].sort();
+    const latestRecordDate = validDates.length ? validDates[validDates.length - 1] : null;
+    const targetDate = latestRecordDate ? addDaysIso(latestRecordDate, 1) : null;
+    const forecastDay = targetDate ? weekdayOfIso(targetDate) : null;
     const byDish = new Map();
     for (const r of rows) {
       if (!byDish.has(r.dish)) {
@@ -164,15 +188,20 @@
       // tomorrow (day after the latest record) vs overall average,
       // shrunk toward 1 when evidence is thin. Adaptive buffer grows
       // with demand variability (coefficient of variation), capped.
-      const dated = d.series.filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
-      let weekdayFactor = 1, forecastDay = null;
-      if (dated.length >= 3) {
-        const maxDate = dated.map((r) => r.date).sort().pop();
-        const next = new Date(maxDate + "T00:00:00Z");
-        next.setUTCDate(next.getUTCDate() + 1);
-        forecastDay = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][next.getUTCDay()];
-        const same = dated.filter((r) => new Date(r.date + "T00:00:00Z").getUTCDay() === next.getUTCDay());
-        if (same.length && avgServed > 0) {
+      const dated = d.series.filter((r) => isValidIsoDate(r.date));
+      let weekdayFactor = 1;
+      let forecastFallback = false;
+      let forecastNote = "";
+      if (!targetDate) {
+        forecastFallback = true;
+        forecastNote = "No valid dates in the table, so the plan uses the overall average instead of a weekday forecast.";
+      } else {
+        const same = dated.filter((r) => weekdayOfIso(r.date) === forecastDay);
+        if (dated.length < 3 || same.length === 0 || avgServed <= 0) {
+          forecastFallback = true;
+          forecastNote = "Not enough same-weekday history for " + forecastDay +
+            ", so this dish falls back to its overall average.";
+        } else {
           const sameAvg = same.reduce((a, r) => a + r.served, 0) / same.length;
           const raw = sameAvg / avgServed;
           const weight = same.length / (same.length + 2); // shrink thin evidence
@@ -186,7 +215,12 @@
       const buffer = 1 + Math.min(0.15, Math.max(0.03, cv * 0.5));
       const forecastServed = avgServed * weekdayFactor;
       const tomorrowPrep = round1(Math.min(forecastServed * buffer, avgPrepared));
-      const cutPerDay = round1(Math.max(0, avgPrepared - tomorrowPrep));
+      const suggestedPrepReductionPerDay = round1(Math.max(0, avgPrepared - tomorrowPrep));
+      const reviewReasons = [];
+      if (d.served === 0) reviewReasons.push("zero served - review before cooking none");
+      if (leftoverRate === 0 && d.served > 0) reviewReasons.push("sold out - demand may be understated");
+      if (days < 3) reviewReasons.push("low sample (" + days + (days === 1 ? " day" : " days") + ")");
+      if (forecastFallback) reviewReasons.push("weekday forecast fallback");
       return {
         dish: d.dish,
         days,
@@ -198,14 +232,20 @@
         avgLeftover: round1(avgLeftover),
         leftoverRate,
         tomorrowPrep,
-        cutPerDay,
+        suggestedPrepReductionPerDay,
+        cutPerDay: suggestedPrepReductionPerDay, // legacy alias
         soldOut: leftoverRate === 0,
         weekdayFactor: Math.round(weekdayFactor * 100) / 100,
         bufferPct: Math.round((buffer - 1) * 1000) / 10,
         forecastDay,
-        // Illustrative factors, labelled as estimates in the UI:
-        // 2.5 kg CO2e per kg food not cooked-and-wasted.
-        co2eSavedPerDay: round1(cutPerDay * 2.5),
+        targetDate,
+        forecastFallback,
+        forecastNote,
+        needsReview: reviewReasons.length > 0,
+        reviewReasons,
+        // Example-only conversion, not a measured saving:
+        // 2.5 kg CO2e per kg of suggested prep reduction.
+        co2eIllustrativePerDay: round1(suggestedPrepReductionPerDay * 2.5),
       };
     });
 
@@ -218,7 +258,7 @@
     const totalPrepared = dishes.reduce((s, d) => s + d.totalPrepared, 0);
     const totalLeftover = dishes.reduce((s, d) => s + d.totalLeftover, 0);
     const leftoverPerDay = dishes.reduce((s, d) => s + d.avgLeftover, 0);
-    const cutPerDay = dishes.reduce((s, d) => s + d.cutPerDay, 0);
+    const suggestedPrepReductionPerDay = dishes.reduce((s, d) => s + d.suggestedPrepReductionPerDay, 0);
     const preparedPerDay = dishes.reduce((s, d) => s + d.avgPrepared, 0);
 
     return {
@@ -230,30 +270,57 @@
         leftoverRate: totalPrepared > 0 ? totalLeftover / totalPrepared : 0,
         leftoverPerDay: round1(leftoverPerDay),
         preparedPerDay: round1(preparedPerDay),
-        cutPerDay: round1(cutPerDay),
+        suggestedPrepReductionPerDay: round1(suggestedPrepReductionPerDay),
+        cutPerDay: round1(suggestedPrepReductionPerDay), // legacy alias
         // Share of today's daily prep the plan would not cook.
-        cutShare: preparedPerDay > 0 ? cutPerDay / preparedPerDay : 0,
+        suggestedPrepReductionShare: preparedPerDay > 0 ? suggestedPrepReductionPerDay / preparedPerDay : 0,
+        cutShare: preparedPerDay > 0 ? suggestedPrepReductionPerDay / preparedPerDay : 0, // legacy alias
         worstDish: dishes.length ? dishes[0].dish : null,
-        co2eSavedPerDay: round1(cutPerDay * 2.5),
-        forecastDay: dishes.length ? dishes[0].forecastDay : null,
+        co2eIllustrativePerDay: round1(suggestedPrepReductionPerDay * 2.5),
+        forecastDay,
+        targetDate,
+        latestRecordDate,
+        sourceLabel,
+        forecastFallbackDishCount: dishes.filter((d) => d.forecastFallback).length,
+        reviewDishCount: dishes.filter((d) => d.needsReview).length,
       },
     };
   }
 
   function resultsCsv(result) {
-    const head = "dish,days,avg_prepared_kg,avg_served_kg,avg_leftover_kg,leftover_rate_pct,tomorrow_prep_kg,cut_kg_per_day";
+    const t = result.totals;
+    const head = "plan_target_date,plan_weekday,data_source,dish,days,avg_prepared_kg,avg_served_kg,avg_leftover_kg,leftover_rate_pct,suggested_prep_kg,suggested_prep_reduction_kg_per_day,review_flag";
+    const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
     const lines = result.dishes.map((d) => [
-      '"' + d.dish.replace(/"/g, '""') + '"',
+      t.targetDate || "not dated (average fallback)",
+      t.forecastDay || "",
+      q(t.sourceLabel),
+      q(d.dish),
       d.days,
       d.avgPrepared.toFixed(1),
       d.avgServed.toFixed(1),
       d.avgLeftover.toFixed(1),
       (d.leftoverRate * 100).toFixed(1),
       d.tomorrowPrep.toFixed(1),
-      d.cutPerDay.toFixed(1),
+      d.suggestedPrepReductionPerDay.toFixed(1),
+      q(d.needsReview ? "Review: " + d.reviewReasons.join("; ") : ""),
     ].join(","));
     return [head, ...lines].join("\n") + "\n";
   }
 
-  return { parseCsv, analyse, resultsCsv, SAFETY_BUFFER };
+  /*
+   * Single entry point for the page state. Any invalid row invalidates
+   * the whole input: result is null and download is not allowed, so a
+   * previous plan can never linger behind new, bad data.
+   */
+  function evaluateInput(text, sourceLabel) {
+    const parsed = parseCsv(text);
+    if (parsed.errors.length || !parsed.rows.length) {
+      return { ok: false, errors: parsed.errors, rows: [], result: null, canDownload: false };
+    }
+    const result = analyse(parsed.rows, { sourceLabel });
+    return { ok: true, errors: [], rows: parsed.rows, result, canDownload: true };
+  }
+
+  return { parseCsv, analyse, resultsCsv, evaluateInput, SAFETY_BUFFER };
 });

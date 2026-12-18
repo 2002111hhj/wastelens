@@ -81,6 +81,11 @@
           padding:12px 16px; margin-top:14px; font-size:16px; color:#7a271a}
   #errors ul{margin:6px 0 0; padding-left:20px}
   #status{font-size:16px; color:var(--muted); margin-top:10px}
+  .sourcebar{background:#fff; border:1px solid var(--line); border-radius:12px;
+    padding:14px 20px; margin-bottom:16px; font-size:17px}
+  .sourcebar strong{font-weight:700}
+  .empty{color:var(--muted); font-size:17px; padding:18px 0}
+  .btn:disabled{opacity:.45; cursor:not-allowed}
   footer{color:var(--muted); font-size:16px; margin-top:26px; max-width:860px}
 
   @media (max-width:860px){
@@ -106,15 +111,17 @@
   prepared-vs-served records and turns them into <strong>tomorrow's prep
   quantities, dish by dish</strong> — so less food is cooked just to be thrown away.</p>
 
+  <div class="sourcebar" id="sourceBar">Data source: <strong>invented demo sample week</strong></div>
+
   <section class="stats" aria-label="Headline numbers">
     <div class="stat hero"><div class="num" id="statRate">–</div>
       <div class="label">of all food prepared was left over</div></div>
     <div class="stat"><div class="num" id="statLeftover">–</div>
       <div class="label">leftover per day, across all dishes</div></div>
     <div class="stat good"><div class="num" id="statCut">–</div>
-      <div class="label">less to cook per day if the plan below is followed</div></div>
+      <div class="label">suggested prep reduction per day versus a typical day now (not a measured waste saving)</div></div>
     <div class="stat"><div class="num" id="statCo2">–</div>
-      <div class="label">CO<sub>2</sub>e avoided per day, illustrative estimate at 2.5 kg per kg not cooked</div></div>
+      <div class="label">example-only CO<sub>2</sub>e conversion at 2.5 kg per kg of suggested prep reduction; not a measured saving</div></div>
   </section>
 
   <div class="grid">
@@ -127,9 +134,9 @@
 
     <section class="panel" aria-label="Tomorrow prep plan">
       <h2>Tomorrow's prep plan<span id="planDay"></span></h2>
-      <p class="sub">Cook this much of each dish. The cut is what you stop cooking versus a typical day now.</p>
+      <p class="sub">Cook this much of each dish on the plan date. The reduction column is the suggested prep reduction versus a typical day now, not a measured waste saving. Dishes tagged for review need a human check before use.</p>
       <table>
-        <thead><tr><th>Dish</th><th>Now / day</th><th>Cook tomorrow</th><th>Cut</th></tr></thead>
+        <thead><tr><th>Dish</th><th>Now / day</th><th>Cook tomorrow</th><th>Suggested reduction</th></tr></thead>
         <tbody id="planBody"></tbody>
       </table>
     </section>
@@ -140,10 +147,10 @@
     <code>tomorrow = min(weekday-forecast served × adaptive buffer, average prepared)</code>,
     rounded to 0.1&nbsp;kg. The forecast adjusts for the day of the week (shrunk toward
     the average when evidence is thin) and the buffer grows with demand variability,
-    3–15%. The cap means the
-    plan never asks the kitchen to cook more than it already does, so following it cannot
-    increase leftovers versus today. “Kg saved” figures are estimates from the data you
-    loaded, not measured results.
+    3–15%. The cap keeps the recommendation at or below the current average; it is
+    not a guarantee about future leftovers, which also depend on demand, menu changes
+    and execution. Suggested prep reduction is not the same as measured waste reduction,
+    and the CO<sub>2</sub>e figure is an example conversion only.
   </div>
 
   <section class="panel" aria-label="Your data">
@@ -161,10 +168,10 @@
         <label class="btn" for="fileInput">Upload CSV file</label>
         <input type="file" id="fileInput" accept=".csv,text/csv,text/plain" hidden><br>
         <button class="btn" id="sampleBtn">Reload sample week</button><br>
-        <button class="btn" id="downloadBtn">Download plan as CSV</button>
+        <button class="btn" id="downloadBtn" disabled>Download plan as CSV</button>
         <p class="hint">Columns: <code>dish</code>, <code>prepared_kg</code>, and
         <code>served_kg</code> (or <code>leftover_kg</code> instead).
-        <code>date</code> is optional; when present it sets the number of serving days.
+        <code>date</code> is optional; the plan date is the day after the latest valid date in the whole table. Without enough same-weekday history a dish falls back to its average and is flagged.
         Rows that cannot be right — zero prepared, served above prepared, missing
         values — are rejected with the line number, never silently fixed.</p>
       </div>
@@ -174,8 +181,8 @@
   <footer>
     WasteLens runs entirely in your browser. No data leaves this page, there is no
     account and no server. Built for the Arbiter Hacks “Rethinking Waste” theme.
-    Sample data is invented for demonstration; impact figures shown are estimates
-    computed from whatever data is loaded.
+    Sample data is invented for demonstration; figures shown are computed from whatever data is loaded; suggested prep
+    reduction and the example CO2e conversion are not measured savings.
   </footer>
 </div>
 
@@ -209,11 +216,16 @@ function pct(rate){ return (rate * 100).toFixed(1) + "%"; }
 
 function render(result){
   const t = result.totals;
+  $("sourceBar").innerHTML = "Data source: <strong>" + esc(t.sourceLabel) + "</strong>" +
+    (t.targetDate
+      ? " · Plan date: <strong>" + esc(t.forecastDay) + " " + esc(t.targetDate) +
+        "</strong> (day after the latest record, " + esc(t.latestRecordDate) + ")"
+      : " · Plan date: <strong>not dated</strong> - no valid dates, so averages are used instead of a weekday forecast");
   $("statRate").textContent = pct(t.leftoverRate);
   $("statLeftover").innerHTML = t.leftoverPerDay.toFixed(1) + " <small>kg</small>";
-  $("statCut").innerHTML = t.cutPerDay.toFixed(1) + " <small>kg/day</small>";
-  $("statCo2").innerHTML = t.co2eSavedPerDay.toFixed(1) + " <small>kg/day</small>";
-  $("planDay").textContent = t.forecastDay ? " for " + t.forecastDay : "";
+  $("statCut").innerHTML = t.suggestedPrepReductionPerDay.toFixed(1) + " <small>kg/day</small>";
+  $("statCo2").innerHTML = t.co2eIllustrativePerDay.toFixed(1) + " <small>kg/day</small>";
+  $("planDay").textContent = t.targetDate ? " for " + t.forecastDay + " " + t.targetDate : " (not dated - average fallback)";
 
   $("chart").innerHTML = result.dishes.map((d) => {
     const cls = d.leftoverRate >= 0.25 ? "bad" : d.leftoverRate >= 0.15 ? "warn" : "";
@@ -227,59 +239,74 @@ function render(result){
 
   $("planBody").innerHTML = result.dishes.map((d) =>
     "<tr><td>" + esc(d.dish) +
-      (d.soldOut ? '<span class="tag">sold out</span>' : "") + "</td>" +
+      (d.needsReview ? '<span class="tag">review: ' + esc(d.reviewReasons.join("; ")) + "</span>" : "") + "</td>" +
     "<td>" + d.avgPrepared.toFixed(1) + " kg</td>" +
     '<td class="prep">' + d.tomorrowPrep.toFixed(1) + " kg</td>" +
-    '<td class="cut">' + (d.cutPerDay > 0 ? "−" + d.cutPerDay.toFixed(1) + " kg" : "—") +
+    '<td class="cut">' + (d.suggestedPrepReductionPerDay > 0 ? "−" + d.suggestedPrepReductionPerDay.toFixed(1) + " kg" : "—") +
     "</td></tr>"
   ).join("");
 }
 
-function analyse(){
-  const parsed = WasteLens.parseCsv($("csvInput").value);
-  const errBox = $("errors");
-  if (parsed.errors.length) {
-    errBox.style.display = "block";
-    errBox.innerHTML = "<strong>" + parsed.errors.length +
-      (parsed.errors.length === 1 ? " row" : " rows") +
-      " could not be used:</strong><ul>" +
-      parsed.errors.map((e) => "<li>" + esc(e) + "</li>").join("") + "</ul>";
-  } else {
-    errBox.style.display = "none";
-    errBox.innerHTML = "";
-  }
-  if (!parsed.rows.length) {
-    $("status").textContent = "No usable rows yet. Fix the data above or reload the sample week.";
-    return;
-  }
-  lastResult = WasteLens.analyse(parsed.rows);
-  render(lastResult);
-  const days = Math.max(...lastResult.dishes.map((d) => d.days));
-  $("status").textContent = "Analysed " + parsed.rows.length + " records · " +
-    lastResult.totals.dishCount + " dishes · up to " + days + " serving days each. " +
-    "Estimated prep cut: " + lastResult.totals.cutPerDay.toFixed(1) + " kg/day (" +
-    pct(lastResult.totals.cutShare) + " of daily prep).";
+function clearResults(sourceLabel){
+  lastResult = null;
+  $("downloadBtn").disabled = true;
+  $("sourceBar").innerHTML = "Data source: <strong>" + esc(sourceLabel) +
+    "</strong> · No current plan - fix the input below to analyse again.";
+  $("statRate").textContent = "–";
+  $("statLeftover").textContent = "–";
+  $("statCut").textContent = "–";
+  $("statCo2").textContent = "–";
+  $("planDay").textContent = "";
+  $("chart").innerHTML = '<p class="empty">No chart: the current input is not valid, so any previous result has been cleared.</p>';
+  $("planBody").innerHTML = '<tr><td colspan="4" class="empty">No plan to download until the input is valid.</td></tr>';
 }
 
-$("analyseBtn").addEventListener("click", analyse);
-$("sampleBtn").addEventListener("click", () => { $("csvInput").value = SAMPLE_CSV; analyse(); });
+function analyse(sourceLabel){
+  const label = sourceLabel || "User-provided records (pasted)";
+  const evaluation = WasteLens.evaluateInput($("csvInput").value, label);
+  const errBox = $("errors");
+  if (!evaluation.ok) {
+    clearResults(label);
+    errBox.style.display = "block";
+    errBox.innerHTML = "<strong>Input not analysed - previous results cleared.</strong><ul>" +
+      evaluation.errors.map((e) => "<li>" + esc(e) + "</li>").join("") + "</ul>";
+    $("status").textContent = "Fix every row above, then analyse again. Download stays disabled until the whole input is valid.";
+    return;
+  }
+  errBox.style.display = "none";
+  errBox.innerHTML = "";
+  lastResult = evaluation.result;
+  $("downloadBtn").disabled = false;
+  render(lastResult);
+  const t = lastResult.totals;
+  const days = Math.max(...lastResult.dishes.map((d) => d.days));
+  $("status").textContent = "Analysed " + evaluation.rows.length + " records · " +
+    t.dishCount + " dishes · up to " + days + " serving days each. " +
+    "Suggested prep reduction: " + t.suggestedPrepReductionPerDay.toFixed(1) + " kg/day (" +
+    pct(t.suggestedPrepReductionShare) + " of daily prep) - a recommendation, not a measured waste saving." +
+    (t.reviewDishCount ? " " + t.reviewDishCount + " dish(es) flagged for human review." : "") +
+    (t.forecastFallbackDishCount ? " " + t.forecastFallbackDishCount + " dish(es) used the average fallback (not enough same-weekday history)." : "");
+}
+
+$("analyseBtn").addEventListener("click", () => analyse("User-provided records (pasted)"));
+$("sampleBtn").addEventListener("click", () => { $("csvInput").value = SAMPLE_CSV; analyse("Invented demo sample week"); });
 $("fileInput").addEventListener("change", (ev) => {
   const file = ev.target.files[0];
   if (!file) return;
-  file.text().then((text) => { $("csvInput").value = text; analyse(); });
+  file.text().then((text) => { $("csvInput").value = text; analyse("User-provided records (uploaded file: " + file.name + ")"); });
 });
 $("downloadBtn").addEventListener("click", () => {
   if (!lastResult) return;
   const blob = new Blob([WasteLens.resultsCsv(lastResult)], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "wastelens-prep-plan.csv";
+  a.download = "wastelens-prep-plan" + (lastResult.totals.targetDate ? "-" + lastResult.totals.targetDate : "") + ".csv";
   a.click();
   URL.revokeObjectURL(a.href);
 });
 
 $("csvInput").value = SAMPLE_CSV;
-analyse();
+analyse("Invented demo sample week");
 </script>
 </body>
 </html>

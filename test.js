@@ -3,7 +3,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { parseCsv, analyse, resultsCsv } = require("./logic.js");
+const { parseCsv, analyse, resultsCsv, evaluateInput } = require("./logic.js");
 
 let passed = 0;
 function check(name, fn) {
@@ -41,11 +41,11 @@ check("prep recommendation formula and cap", () => {
   const soup = r.dishes.find((d) => d.dish === "Soup");
   const rice = r.dishes.find((d) => d.dish === "Rice");
   near(soup.tomorrowPrep, 20.6); // 20 x 1.03 buffer floor
-  near(soup.cutPerDay, 9.4);
+  near(soup.suggestedPrepReductionPerDay, 9.4);
   near(rice.tomorrowPrep, 50);
-  near(rice.cutPerDay, 0);
+  near(rice.suggestedPrepReductionPerDay, 0);
   assert.strictEqual(rice.soldOut, true);
-  near(r.totals.cutPerDay, 9.4);
+  near(r.totals.suggestedPrepReductionPerDay, 9.4);
 });
 
 // 3. leftover_kg column works instead of served_kg
@@ -62,7 +62,7 @@ check("all leftover edge case", () => {
   const r = analyse(rows);
   near(r.dishes[0].leftoverRate, 1);
   near(r.dishes[0].tomorrowPrep, 0);
-  near(r.dishes[0].cutPerDay, 30);
+  near(r.dishes[0].suggestedPrepReductionPerDay, 30);
 });
 
 // 5. Invalid rows rejected with line numbers, valid rows kept
@@ -120,15 +120,15 @@ check("sample file end to end", () => {
   const r = analyse(rows);
   assert.strictEqual(r.totals.dishCount, 6);
   assert.strictEqual(r.totals.worstDish, "Vegetable soup");
-  assert.ok(r.totals.cutPerDay > 0, "plan should cut some prep");
+  assert.ok(r.totals.suggestedPrepReductionPerDay > 0, "plan should cut some prep");
   for (const d of r.dishes) assert.ok(d.tomorrowPrep <= d.avgPrepared, d.dish);
   const csv = resultsCsv(r);
-  assert.ok(csv.startsWith("dish,days,"));
+  assert.ok(csv.startsWith("plan_target_date,plan_weekday,data_source,dish,days,"));
   assert.strictEqual(csv.trim().split("\n").length, 7);
   console.log(
     "      sample: leftover rate " + (r.totals.leftoverRate * 100).toFixed(1) +
-    "%, leftover " + r.totals.leftoverPerDay + " kg/day, prep cut " +
-    r.totals.cutPerDay + " kg/day (" + (r.totals.cutShare * 100).toFixed(1) + "% of daily prep)"
+    "%, leftover " + r.totals.leftoverPerDay + " kg/day, suggested prep reduction " +
+    r.totals.suggestedPrepReductionPerDay + " kg/day (" + (r.totals.suggestedPrepReductionShare * 100).toFixed(1) + "% of daily prep)"
   );
 });
 
@@ -144,7 +144,68 @@ check("weekday-aware forecast shrinks thin evidence", () => {
   assert.strictEqual(d.forecastDay, "Saturday");
   assert.ok(d.weekdayFactor <= 0.85, "factor " + d.weekdayFactor);
   assert.ok(d.tomorrowPrep < 18, "prep " + d.tomorrowPrep);
-  assert.ok(d.co2eSavedPerDay > 0);
+  assert.ok(d.co2eIllustrativePerDay > 0);
+});
+
+
+// 11. Blocker regression: valid -> invalid clears result, blocks download
+check("valid then invalid input clears result and blocks download", () => {
+  const good = evaluateInput("dish,prepared_kg,served_kg\nSoup,30,18\n", "User-provided records (pasted)");
+  assert.strictEqual(good.ok, true);
+  assert.strictEqual(good.canDownload, true);
+  assert.ok(good.result);
+  const bad = evaluateInput(
+    "dish,prepared_kg,served_kg\nSoup,30,18\nRice,60,99\n",
+    "User-provided records (pasted)"
+  );
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(bad.result, null);
+  assert.strictEqual(bad.canDownload, false);
+  assert.ok(bad.errors.some((e) => e.includes("Line 3")));
+  const again = evaluateInput("dish,prepared_kg,served_kg\nSoup,30,18\n", "User-provided records (pasted)");
+  assert.strictEqual(again.canDownload, true);
+});
+
+// 12. One shared target date for the whole table; fallback is flagged
+check("shared target date and forecast fallback flags", () => {
+  const { rows, errors } = parseCsv(
+    "date,dish,prepared_kg,served_kg\n" +
+    "2026-12-07,Soup,30,20\n2026-12-08,Soup,30,20\n2026-12-09,Soup,30,20\n" +
+    "2026-12-11,Rice,50,40\n" // latest date overall -> target 2026-12-12 for both
+  );
+  assert.deepStrictEqual(errors, []);
+  const r = analyse(rows, { sourceLabel: "Invented demo sample week" });
+  assert.strictEqual(r.totals.targetDate, "2026-12-12");
+  assert.ok(r.dishes.every((d) => d.targetDate === "2026-12-12" && d.forecastDay === "Saturday"));
+  const rice = r.dishes.find((d) => d.dish === "Rice");
+  assert.strictEqual(rice.forecastFallback, true);
+  assert.ok(rice.reviewReasons.some((x) => x.includes("fallback")));
+  const csv = resultsCsv(r);
+  assert.ok(csv.includes("2026-12-12,Saturday"));
+  assert.ok(csv.includes("Invented demo sample week"));
+  assert.ok(csv.includes("review_flag"));
+});
+
+// 13. Zero-served, sold-out and low-sample dishes need human review
+check("review flags for zero served, sold out, low sample", () => {
+  const { rows } = parseCsv(
+    "dish,prepared_kg,served_kg\nUnsold,10,0\nPopular,10,10\nSoup,30,18\n"
+  );
+  const r = analyse(rows);
+  const unsold = r.dishes.find((d) => d.dish === "Unsold");
+  const popular = r.dishes.find((d) => d.dish === "Popular");
+  assert.ok(unsold.needsReview && unsold.reviewReasons.some((x) => x.includes("zero served")));
+  assert.ok(popular.needsReview && popular.reviewReasons.some((x) => x.includes("sold out")));
+  assert.ok(r.dishes.every((d) => d.reviewReasons.some((x) => x.includes("low sample"))));
+  assert.strictEqual(r.totals.targetDate, null); // no dates -> average fallback
+  assert.ok(r.dishes.every((d) => d.forecastFallback));
+});
+
+// 14. Impossible calendar dates are rejected, not rolled over
+check("invalid calendar date rejected", () => {
+  const { rows, errors } = parseCsv("date,dish,prepared_kg,served_kg\n2026-02-31,Soup,30,18\n");
+  assert.strictEqual(rows.length, 0);
+  assert.ok(errors[0].includes("real YYYY-MM-DD"));
 });
 
 console.log("\nAll " + passed + " tests passed.");

@@ -1,0 +1,33 @@
+# WasteLens sample data - invented demo numbers for one campus canteen week.
+# Not measured data. Replace with your own kitchen records.
+date,dish,prepared_kg,served_kg
+2026-12-07,Rice,60,52
+2026-12-07,Braised chicken,35,32
+2026-12-07,Tomato egg,28,26
+2026-12-07,Stir-fried greens,25,16
+2026-12-07,Vegetable soup,30,17
+2026-12-07,Pork noodles,40,31
+2026-12-08,Rice,60,54
+2026-12-08,Braised chicken,35,33
+2026-12-08,Tomato egg,28,25
+2026-12-08,Stir-fried greens,25,15
+2026-12-08,Vegetable soup,30,18
+2026-12-08,Pork noodles,40,30
+2026-12-09,Rice,60,51
+2026-12-09,Braised chicken,35,31
+2026-12-09,Tomato egg,28,27
+2026-12-09,Stir-fried greens,25,17
+2026-12-09,Vegetable soup,30,16
+2026-12-09,Pork noodles,40,32
+2026-12-10,Rice,60,53
+2026-12-10,Braised chicken,35,34
+2026-12-10,Tomato egg,28,26
+2026-12-10,Stir-fried greens,25,16
+2026-12-10,Vegetable soup,30,19
+2026-12-10,Pork noodles,40,29
+2026-12-11,Rice,60,50
+2026-12-11,Braised chicken,35,32
+2026-12-11,Tomato egg,28,24
+2026-12-11,Stir-fried greens,25,14
+2026-12-11,Vegetable soup,30,15
+2026-12-11,Pork noodles,40,30

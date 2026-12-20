@@ -261,4 +261,28 @@ check("manual check flags zero-prep dish with reasons", () => {
   assert.ok(resultsCsv(r).includes("Manual check:"));
 });
 
+// 19. Split batches for one dish-day must not change the plan or backtest
+check("split batches aggregate by dish and date", () => {
+  const head = "date,dish,category,prepared_kg,served_kg\n";
+  const base = head +
+    "2026-12-05,Soup,non-meat,30,20\n2026-12-06,Soup,non-meat,30,20\n" +
+    "2026-12-07,Soup,non-meat,30,20\n2026-12-08,Soup,non-meat,30,20\n" +
+    "2026-12-09,Soup,non-meat,30,20\n2026-12-10,Soup,non-meat,30,20\n" +
+    "2026-12-11,Soup,non-meat,30,20\n2026-12-12,Soup,non-meat,30,20\n";
+  const split = head +
+    "2026-12-05,Soup,non-meat,12,8\n2026-12-05,Soup,non-meat,18,12\n" +
+    "2026-12-06,Soup,non-meat,30,20\n2026-12-07,Soup,non-meat,30,20\n" +
+    "2026-12-08,Soup,non-meat,30,20\n2026-12-09,Soup,non-meat,30,20\n" +
+    "2026-12-10,Soup,non-meat,30,20\n2026-12-11,Soup,non-meat,10,5\n" +
+    "2026-12-11,Soup,non-meat,20,15\n2026-12-12,Soup,non-meat,30,20\n";
+  const a = evaluateInput(base, "t").result;
+  const b = evaluateInput(split, "t").result;
+  near(b.dishes[0].tomorrowPrep, a.dishes[0].tomorrowPrep);
+  near(b.dishes[0].tomorrowPrep, 20.6);
+  assert.strictEqual(b.dishes[0].days, 8);
+  assert.strictEqual(b.dishes[0].evidenceLines.length, 10);
+  assert.deepStrictEqual(b.backtest, a.backtest);
+  assert.deepStrictEqual(b.totals, a.totals);
+});
+
 console.log("\nAll " + passed + " tests passed.");

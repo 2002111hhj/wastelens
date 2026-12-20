@@ -214,6 +214,44 @@
     return { rows, errors };
   }
 
+
+  /*
+   * Collapse split batches for the same dish on the same date into one
+   * dish-day before any averaging, weekday forecast, variability buffer
+   * or backtest. Without this, recording one day as two batches changes
+   * the recommendation even though the day's totals are identical.
+   * Undated rows cannot be matched to a day, so each stays its own entry.
+   */
+  function aggregateDishDays(rows) {
+    const byKey = new Map();
+    const out = [];
+    (rows || []).forEach((r, i) => {
+      const dated = isValidIsoDate(r.date);
+      const key = dated ? r.dish + "\u0000" + r.date : "\u0000row" + i;
+      let agg = byKey.get(key);
+      if (!agg) {
+        agg = {
+          dish: r.dish,
+          date: dated ? r.date : "",
+          prepared: 0,
+          served: 0,
+          leftover: 0,
+          lineNo: Number.isFinite(r.lineNo) ? r.lineNo : null,
+          lineNos: [],
+          categories: [],
+        };
+        byKey.set(key, agg);
+        out.push(agg);
+      }
+      agg.prepared += r.prepared;
+      agg.served += r.served;
+      agg.leftover += r.leftover;
+      if (Number.isFinite(r.lineNo)) agg.lineNos.push(r.lineNo);
+      if (r.category != null && String(r.category).trim() !== "") agg.categories.push(r.category);
+    });
+    return out;
+  }
+
   /*
    * Aggregate validated rows per dish and compute the plan.
    * Returns { dishes, totals } with dishes ranked by leftover rate,
@@ -229,7 +267,7 @@
     const targetDate = latestRecordDate ? addDaysIso(latestRecordDate, 1) : null;
     const forecastDay = targetDate ? weekdayOfIso(targetDate) : null;
     const byDish = new Map();
-    for (const r of rows) {
+    for (const r of aggregateDishDays(rows)) {
       if (!byDish.has(r.dish)) {
         byDish.set(r.dish, {
           dish: r.dish,
@@ -251,9 +289,9 @@
       d.entries += 1;
       if (r.date) d.dates.add(r.date);
       d.series.push(r);
-      if (Number.isFinite(r.lineNo)) d.lines.push(r.lineNo);
-      if (r.category != null && String(r.category).trim() !== "") {
-        const c = normalizeCategory(r.category);
+      for (const lineNo of r.lineNos || []) d.lines.push(lineNo);
+      for (const rawCategory of r.categories || []) {
+        const c = normalizeCategory(rawCategory);
         if (c === "meat" || c === "non-meat") d.categories.add(c);
         else d.hasUnknownCategoryValue = true;
       }
@@ -422,7 +460,7 @@
     rows = rows || [];
     options = options || {};
     const serviceLevel = getServiceLevel(options);
-    const dated = rows.filter((r) => r && isValidIsoDate(r.date));
+    const dated = aggregateDishDays(rows).filter((r) => isValidIsoDate(r.date));
     const groups = new Map();
     for (const r of dated) {
       if (!groups.has(r.dish)) groups.set(r.dish, []);
@@ -617,6 +655,7 @@
     backtest,
     resultsCsv,
     evaluateInput,
+    aggregateDishDays,
     SAFETY_BUFFER,
     WARM_FACTORS,
   };

@@ -1,33 +1,141 @@
-# WasteLens sample data - invented demo numbers for one campus canteen week.
+# WasteLens sample data - invented demo numbers for four campus canteen weeks (Mon-Sat, with Saturday history).
 # Not measured data. Replace with your own kitchen records.
-date,dish,prepared_kg,served_kg
-2026-12-07,Rice,60,52
-2026-12-07,Braised chicken,35,32
-2026-12-07,Tomato egg,28,26
-2026-12-07,Stir-fried greens,25,16
-2026-12-07,Vegetable soup,30,17
-2026-12-07,Pork noodles,40,31
-2026-12-08,Rice,60,54
-2026-12-08,Braised chicken,35,33
-2026-12-08,Tomato egg,28,25
-2026-12-08,Stir-fried greens,25,15
-2026-12-08,Vegetable soup,30,18
-2026-12-08,Pork noodles,40,30
-2026-12-09,Rice,60,51
-2026-12-09,Braised chicken,35,31
-2026-12-09,Tomato egg,28,27
-2026-12-09,Stir-fried greens,25,17
-2026-12-09,Vegetable soup,30,16
-2026-12-09,Pork noodles,40,32
-2026-12-10,Rice,60,53
-2026-12-10,Braised chicken,35,34
-2026-12-10,Tomato egg,28,26
-2026-12-10,Stir-fried greens,25,16
-2026-12-10,Vegetable soup,30,19
-2026-12-10,Pork noodles,40,29
-2026-12-11,Rice,60,50
-2026-12-11,Braised chicken,35,32
-2026-12-11,Tomato egg,28,24
-2026-12-11,Stir-fried greens,25,14
-2026-12-11,Vegetable soup,30,15
-2026-12-11,Pork noodles,40,30
+date,dish,category,prepared_kg,served_kg
+2026-11-16,Rice,non-meat,60,52
+2026-11-16,Braised chicken,meat,35,31
+2026-11-16,Tomato egg,non-meat,28,24
+2026-11-16,Stir-fried greens,non-meat,25,13
+2026-11-16,Vegetable soup,non-meat,30,16
+2026-11-16,Pork noodles,meat,40,29
+2026-11-17,Rice,non-meat,60,53
+2026-11-17,Braised chicken,meat,35,33
+2026-11-17,Tomato egg,non-meat,28,26
+2026-11-17,Stir-fried greens,non-meat,25,16
+2026-11-17,Vegetable soup,non-meat,30,18
+2026-11-17,Pork noodles,meat,40,31
+2026-11-18,Rice,non-meat,60,50
+2026-11-18,Braised chicken,meat,35,30
+2026-11-18,Tomato egg,non-meat,28,23
+2026-11-18,Stir-fried greens,non-meat,25,14
+2026-11-18,Vegetable soup,non-meat,30,16
+2026-11-18,Pork noodles,meat,40,28
+2026-11-19,Rice,non-meat,60,55
+2026-11-19,Braised chicken,meat,35,34
+2026-11-19,Tomato egg,non-meat,28,27
+2026-11-19,Stir-fried greens,non-meat,25,17
+2026-11-19,Vegetable soup,non-meat,30,19
+2026-11-19,Pork noodles,meat,40,32
+2026-11-20,Rice,non-meat,60,49
+2026-11-20,Braised chicken,meat,35,30
+2026-11-20,Tomato egg,non-meat,28,24
+2026-11-20,Stir-fried greens,non-meat,25,14
+2026-11-20,Vegetable soup,non-meat,30,16
+2026-11-20,Pork noodles,meat,40,28
+2026-11-21,Rice,non-meat,60,39
+2026-11-21,Braised chicken,meat,35,23
+2026-11-21,Tomato egg,non-meat,28,18
+2026-11-21,Stir-fried greens,non-meat,25,10
+2026-11-21,Vegetable soup,non-meat,30,12
+2026-11-21,Pork noodles,meat,40,22
+2026-11-23,Rice,non-meat,60,54
+2026-11-23,Braised chicken,meat,35,33
+2026-11-23,Tomato egg,non-meat,28,26
+2026-11-23,Stir-fried greens,non-meat,25,15
+2026-11-23,Vegetable soup,non-meat,30,18
+2026-11-23,Pork noodles,meat,40,31
+2026-11-24,Rice,non-meat,60,50
+2026-11-24,Braised chicken,meat,35,30
+2026-11-24,Tomato egg,non-meat,28,23
+2026-11-24,Stir-fried greens,non-meat,25,13
+2026-11-24,Vegetable soup,non-meat,30,15
+2026-11-24,Pork noodles,meat,40,28
+2026-11-25,Rice,non-meat,60,52
+2026-11-25,Braised chicken,meat,35,32
+2026-11-25,Tomato egg,non-meat,28,25
+2026-11-25,Stir-fried greens,non-meat,25,16
+2026-11-25,Vegetable soup,non-meat,30,18
+2026-11-25,Pork noodles,meat,40,30
+2026-11-26,Rice,non-meat,60,52
+2026-11-26,Braised chicken,meat,35,31
+2026-11-26,Tomato egg,non-meat,28,24
+2026-11-26,Stir-fried greens,non-meat,25,14
+2026-11-26,Vegetable soup,non-meat,30,16
+2026-11-26,Pork noodles,meat,40,29
+2026-11-27,Rice,non-meat,60,51
+2026-11-27,Braised chicken,meat,35,32
+2026-11-27,Tomato egg,non-meat,28,26
+2026-11-27,Stir-fried greens,non-meat,25,16
+2026-11-27,Vegetable soup,non-meat,30,18
+2026-11-27,Pork noodles,meat,40,30
+2026-11-28,Rice,non-meat,60,40
+2026-11-28,Braised chicken,meat,35,24
+2026-11-28,Tomato egg,non-meat,28,19
+2026-11-28,Stir-fried greens,non-meat,25,11
+2026-11-28,Vegetable soup,non-meat,30,13
+2026-11-28,Pork noodles,meat,40,23
+2026-11-30,Rice,non-meat,60,56
+2026-11-30,Braised chicken,meat,35,34
+2026-11-30,Tomato egg,non-meat,28,27
+2026-11-30,Stir-fried greens,non-meat,25,17
+2026-11-30,Vegetable soup,non-meat,30,20
+2026-11-30,Pork noodles,meat,40,33
+2026-12-01,Rice,non-meat,60,52
+2026-12-01,Braised chicken,meat,35,32
+2026-12-01,Tomato egg,non-meat,28,25
+2026-12-01,Stir-fried greens,non-meat,25,15
+2026-12-01,Vegetable soup,non-meat,30,17
+2026-12-01,Pork noodles,meat,40,30
+2026-12-02,Rice,non-meat,60,49
+2026-12-02,Braised chicken,meat,35,29
+2026-12-02,Tomato egg,non-meat,28,22
+2026-12-02,Stir-fried greens,non-meat,25,13
+2026-12-02,Vegetable soup,non-meat,30,15
+2026-12-02,Pork noodles,meat,40,27
+2026-12-03,Rice,non-meat,60,54
+2026-12-03,Braised chicken,meat,35,33
+2026-12-03,Tomato egg,non-meat,28,26
+2026-12-03,Stir-fried greens,non-meat,25,16
+2026-12-03,Vegetable soup,non-meat,30,18
+2026-12-03,Pork noodles,meat,40,31
+2026-12-04,Rice,non-meat,60,48
+2026-12-04,Braised chicken,meat,35,29
+2026-12-04,Tomato egg,non-meat,28,23
+2026-12-04,Stir-fried greens,non-meat,25,13
+2026-12-04,Vegetable soup,non-meat,30,15
+2026-12-04,Pork noodles,meat,40,27
+2026-12-05,Rice,non-meat,60,41
+2026-12-05,Braised chicken,meat,35,25
+2026-12-05,Tomato egg,non-meat,28,20
+2026-12-05,Stir-fried greens,non-meat,25,12
+2026-12-05,Vegetable soup,non-meat,30,14
+2026-12-05,Pork noodles,meat,40,24
+2026-12-07,Rice,non-meat,60,53
+2026-12-07,Braised chicken,meat,35,32
+2026-12-07,Tomato egg,non-meat,28,25
+2026-12-07,Stir-fried greens,non-meat,25,14
+2026-12-07,Vegetable soup,non-meat,30,17
+2026-12-07,Pork noodles,meat,40,30
+2026-12-08,Rice,non-meat,60,54
+2026-12-08,Braised chicken,meat,35,34
+2026-12-08,Tomato egg,non-meat,28,27
+2026-12-08,Stir-fried greens,non-meat,25,17
+2026-12-08,Vegetable soup,non-meat,30,19
+2026-12-08,Pork noodles,meat,40,32
+2026-12-09,Rice,non-meat,60,51
+2026-12-09,Braised chicken,meat,35,31
+2026-12-09,Tomato egg,non-meat,28,24
+2026-12-09,Stir-fried greens,non-meat,25,15
+2026-12-09,Vegetable soup,non-meat,30,17
+2026-12-09,Pork noodles,meat,40,29
+2026-12-10,Rice,non-meat,60,51
+2026-12-10,Braised chicken,meat,35,30
+2026-12-10,Tomato egg,non-meat,28,23
+2026-12-10,Stir-fried greens,non-meat,25,13
+2026-12-10,Vegetable soup,non-meat,30,15
+2026-12-10,Pork noodles,meat,40,28
+2026-12-11,Rice,non-meat,60,50
+2026-12-11,Braised chicken,meat,35,31
+2026-12-11,Tomato egg,non-meat,28,25
+2026-12-11,Stir-fried greens,non-meat,25,15
+2026-12-11,Vegetable soup,non-meat,30,17
+2026-12-11,Pork noodles,meat,40,29

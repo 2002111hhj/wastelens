@@ -116,7 +116,7 @@ check("sample file end to end", () => {
   const text = fs.readFileSync(path.join(__dirname, "sample-canteen-week.csv"), "utf8");
   const { rows, errors } = parseCsv(text);
   assert.deepStrictEqual(errors, []);
-  assert.strictEqual(rows.length, 30);
+  assert.strictEqual(rows.length, 138);
   const r = analyse(rows);
   assert.strictEqual(r.totals.dishCount, 6);
   assert.strictEqual(r.totals.worstDish, "Vegetable soup");
@@ -144,7 +144,7 @@ check("weekday-aware forecast shrinks thin evidence", () => {
   assert.strictEqual(d.forecastDay, "Saturday");
   assert.ok(d.weekdayFactor <= 0.85, "factor " + d.weekdayFactor);
   assert.ok(d.tomorrowPrep < 18, "prep " + d.tomorrowPrep);
-  assert.ok(d.co2eIllustrativePerDay > 0);
+  assert.strictEqual(d.co2eIllustrativePerDay, null); // no category -> WARM scenario excluded
 });
 
 
@@ -206,6 +206,59 @@ check("invalid calendar date rejected", () => {
   const { rows, errors } = parseCsv("date,dish,prepared_kg,served_kg\n2026-02-31,Soup,30,18\n");
   assert.strictEqual(rows.length, 0);
   assert.ok(errors[0].includes("real YYYY-MM-DD"));
+});
+
+// 15. EPA WARM v16 scenario by category; unknown excluded + manual check
+check("WARM scenario by category, unknown excluded", () => {
+  const csv = "date,dish,category,prepared_kg,served_kg\n" +
+    "2026-12-07,Soup,non-meat,30,17\n2026-12-08,Soup,non-meat,30,18\n2026-12-09,Soup,non-meat,30,16\n" +
+    "2026-12-07,Chicken,meat,35,32\n2026-12-08,Chicken,meat,35,33\n2026-12-09,Chicken,meat,35,31\n" +
+    "2026-12-07,Mystery,,20,10\n2026-12-08,Mystery,,20,10\n2026-12-09,Mystery,,20,10\n";
+  const r = evaluateInput(csv, "t").result;
+  const soup = r.dishes.find((d) => d.dish === "Soup");
+  const chicken = r.dishes.find((d) => d.dish === "Chicken");
+  const mystery = r.dishes.find((d) => d.dish === "Mystery");
+  near(soup.warmFactorKgPerKg, 0.76 * 1000 / 907.18474, 0.001);
+  near(chicken.warmFactorKgPerKg, 15.10 * 1000 / 907.18474, 0.001);
+  assert.strictEqual(mystery.warmScenarioKgPerDay, null);
+  assert.strictEqual(mystery.manualCheck, true);
+  assert.ok(mystery.evidenceLines.length === 3);
+  assert.strictEqual(r.totals.warmUnknownDishCount, 1);
+  assert.ok(r.totals.manualCheckCount >= 1);
+  assert.ok(evaluateInput("dish,category,prepared_kg,served_kg\nX,alien,10,5\n", "t").errors[0].includes("category must be"));
+});
+
+// 16. Service safety levels order the suggested cut
+check("service safety levels", () => {
+  const text = fs.readFileSync(path.join(__dirname, "sample-canteen-week.csv"), "utf8");
+  const cut = (lvl) => evaluateInput(text, "s", { serviceLevel: lvl }).result.totals.suggestedPrepReductionPerDay;
+  assert.ok(cut("tight") >= cut("balanced") && cut("balanced") >= cut("conservative"));
+});
+
+// 17. Backtest is prior-only and beats naive on the sample; Saturday history exists
+check("backtest vs naive average on four-week sample", () => {
+  const text = fs.readFileSync(path.join(__dirname, "sample-canteen-week.csv"), "utf8");
+  const r = evaluateInput(text, "Invented demo sample - four weeks").result;
+  assert.strictEqual(r.totals.targetDate, "2026-12-12");
+  assert.strictEqual(r.totals.forecastFallbackDishCount, 0); // Saturday history present
+  const b = r.backtest;
+  assert.ok(b.evaluatedDays > 50, "evaluated " + b.evaluatedDays);
+  assert.ok(b.ruleMae < b.naiveMae, b.ruleMae + " vs " + b.naiveMae);
+  assert.ok(b.ruleLeftoverPerDay < b.naiveLeftoverPerDay);
+  assert.ok(b.daily.length > 10);
+  console.log("      backtest: " + b.evaluatedDays + " dish-days, MAE naive " + b.naiveMae +
+    " vs rule " + b.ruleMae + " kg, simulated leftover naive " + b.naiveLeftoverPerDay +
+    " vs rule " + b.ruleLeftoverPerDay + " kg/dish-day, shortage dish-days naive " +
+    b.naiveShortageDays + " vs rule " + b.ruleShortageDays);
+});
+
+// 18. Manual check instead of a bare 0 kg headline case
+check("manual check flags zero-prep dish with reasons", () => {
+  const r = evaluateInput("dish,category,prepared_kg,served_kg\nUnsold,non-meat,10,0\n", "t").result;
+  assert.strictEqual(r.dishes[0].tomorrowPrep, 0);
+  assert.strictEqual(r.dishes[0].manualCheck, true);
+  assert.ok(r.dishes[0].manualCheckReasons.length > 0);
+  assert.ok(resultsCsv(r).includes("Manual check:"));
 });
 
 console.log("\nAll " + passed + " tests passed.");

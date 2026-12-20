@@ -2,11 +2,13 @@
 /*
  * WasteLens core logic. No dependencies.
  * Works in the browser (window.WasteLens) and in Node (module.exports).
+ * AZU
  *
  * Input CSV columns (header row required, names case-insensitive):
  *   dish, prepared_kg, served_kg   -- or leftover_kg instead of served_kg
  *   date is optional; when present it sets serving days and lets the
  *   forecast adjust for tomorrow's weekday.
+ *   category is optional: meat / non-meat (also nonmeat / non_meat).
  *
  * Recommendation formula, stated plainly:
  *   tomorrow_prep_kg = min( weekday-forecast served * adaptive buffer,
@@ -14,9 +16,13 @@
  *   rounded to the nearest 0.1 kg. The weekday factor uses same-weekday
  *   history shrunk toward the average (clamped 0.7-1.3x); the buffer is
  *   3-15%, growing with demand variability. The cap means the plan
- * never recommends cooking more than the kitchen already cooks on
- * average. That cap limits the recommendation; it is not a guarantee
- * about future leftovers, which also depend on demand and execution.
+ *   never recommends cooking more than the kitchen already cooks on
+ *   average. That cap limits the recommendation; it is not a guarantee
+ *   about future leftovers, which also depend on demand and execution.
+ *
+ * CO2e values are WARM v16 source-reduction scenario estimates, not
+ * measured reductions. Suggested prep reduction is not a measured saving.
+ * The meat factor is an EPA meat-only weighted proxy.
  */
 (function (root, factory) {
   const api = factory();
@@ -24,9 +30,21 @@
   root.WasteLens = api;
 })(typeof self !== "undefined" ? self : this, function () {
   const SAFETY_BUFFER = 1.05;
+  const SERVICE_LEVELS = ["conservative", "balanced", "tight"];
+
+  // EPA WARM v16 source-reduction scenario factors, converted from
+  // MTCO2e per short ton to kg CO2e per kg.
+  // The meat factor is an EPA meat-only weighted proxy.
+  const WARM_FACTORS = {
+    "non-meat": (0.76 * 1000) / 907.18474,
+    "meat": (15.10 * 1000) / 907.18474,
+  };
 
   function round1(n) {
     return Math.round(n * 10) / 10;
+  }
+  function round2(n) {
+    return Math.round(n * 100) / 100;
   }
   const WEEKDAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
   function isValidIsoDate(value) {
@@ -41,6 +59,35 @@
   }
   function weekdayOfIso(value) {
     return WEEKDAYS[new Date(value + "T00:00:00Z").getUTCDay()];
+  }
+
+  function normalizeCategory(value) {
+    if (value == null) return null;
+    const s = String(value).trim().toLowerCase();
+    if (!s) return null;
+    if (s === "meat") return "meat";
+    if (s === "non-meat" || s === "nonmeat" || s === "non_meat") return "non-meat";
+    return "invalid";
+  }
+
+  function getServiceLevel(options) {
+    const raw = options && options.serviceLevel;
+    const s = typeof raw === "string" ? raw.trim().toLowerCase() : "balanced";
+    return SERVICE_LEVELS.indexOf(s) >= 0 ? s : "balanced";
+  }
+
+  function adjustBuffer(baseBuffer, serviceLevel) {
+    if (serviceLevel === "conservative") return Math.min(0.22, baseBuffer + 0.07);
+    if (serviceLevel === "tight") return Math.max(0.01, baseBuffer - 0.04);
+    return baseBuffer;
+  }
+
+  function baseBufferFromServed(servedVals) {
+    if (!servedVals.length) return 0.03;
+    const mean = servedVals.reduce((a, b) => a + b, 0) / servedVals.length;
+    const sd = Math.sqrt(servedVals.reduce((a, b) => a + (b - mean) ** 2, 0) / servedVals.length);
+    const cv = mean > 0 ? sd / mean : 0;
+    return Math.min(0.15, Math.max(0.03, cv * 0.5));
   }
 
   // Minimal CSV splitter: handles quoted fields and commas inside quotes.
@@ -92,6 +139,7 @@
           served: header.indexOf("served_kg"),
           leftover: header.indexOf("leftover_kg"),
           date: header.indexOf("date"),
+          category: header.indexOf("category"),
         };
         if (idx.dish < 0 || idx.prepared < 0 || (idx.served < 0 && idx.leftover < 0)) {
           errors.push(
@@ -116,6 +164,20 @@
       }
 
       if (!dish) { errors.push("Line " + lineNo + ": dish name is missing, row skipped."); continue; }
+
+      let category = null;
+      if (idx.category >= 0) {
+        const rawCategory = (cells[idx.category] || "").trim();
+        if (rawCategory) {
+          const normalizedCategory = normalizeCategory(rawCategory);
+          if (normalizedCategory === "invalid") {
+            errors.push("Line " + lineNo + " (" + dish + "): category must be meat or non-meat, row skipped.");
+            continue;
+          }
+          category = normalizedCategory;
+        }
+      }
+
       if (!Number.isFinite(prepared)) {
         errors.push("Line " + lineNo + " (" + dish + "): prepared_kg is not a number, row skipped.");
         continue;
@@ -144,7 +206,7 @@
 
       const served = hasServed ? servedIn : round1(prepared - leftoverIn);
       const leftover = hasLeftover ? leftoverIn : round1(prepared - servedIn);
-      rows.push({ dish, prepared, served, leftover, date });
+      rows.push({ dish, prepared, served, leftover, date, lineNo, category });
     }
 
     if (!header) errors.push("No header row found. Expected: dish,prepared_kg,served_kg");
@@ -158,7 +220,10 @@
    * worst first. Ties break on leftover kg, then name.
    */
   function analyse(rows, options) {
-    const sourceLabel = (options && options.sourceLabel) || "User-provided records";
+    rows = rows || [];
+    options = options || {};
+    const sourceLabel = options.sourceLabel || "User-provided records";
+    const serviceLevel = getServiceLevel(options);
     const validDates = [...new Set(rows.map((r) => r.date).filter(isValidIsoDate))].sort();
     const latestRecordDate = validDates.length ? validDates[validDates.length - 1] : null;
     const targetDate = latestRecordDate ? addDaysIso(latestRecordDate, 1) : null;
@@ -166,7 +231,18 @@
     const byDish = new Map();
     for (const r of rows) {
       if (!byDish.has(r.dish)) {
-        byDish.set(r.dish, { dish: r.dish, prepared: 0, served: 0, leftover: 0, dates: new Set(), entries: 0, series: [] });
+        byDish.set(r.dish, {
+          dish: r.dish,
+          prepared: 0,
+          served: 0,
+          leftover: 0,
+          dates: new Set(),
+          entries: 0,
+          series: [],
+          categories: new Set(),
+          hasUnknownCategoryValue: false,
+          lines: [],
+        });
       }
       const d = byDish.get(r.dish);
       d.prepared += r.prepared;
@@ -175,6 +251,12 @@
       d.entries += 1;
       if (r.date) d.dates.add(r.date);
       d.series.push(r);
+      if (Number.isFinite(r.lineNo)) d.lines.push(r.lineNo);
+      if (r.category != null && String(r.category).trim() !== "") {
+        const c = normalizeCategory(r.category);
+        if (c === "meat" || c === "non-meat") d.categories.add(c);
+        else d.hasUnknownCategoryValue = true;
+      }
     }
 
     const dishes = [...byDish.values()].map((d) => {
@@ -184,6 +266,19 @@
       const avgServed = d.served / days;
       const avgLeftover = d.leftover / days;
       const leftoverRate = d.prepared > 0 ? d.leftover / d.prepared : 0;
+
+      let category = null;
+      let categoryConflict = false;
+      if (d.categories.size > 1) {
+        category = "unknown";
+        categoryConflict = true;
+      } else if (d.hasUnknownCategoryValue) {
+        category = "unknown";
+      } else if (d.categories.size === 1) {
+        category = [...d.categories][0];
+      }
+      const categoryIsUnknown = category == null || category === "unknown";
+
       // Weekday-aware demand forecast: served on the same weekday as
       // tomorrow (day after the latest record) vs overall average,
       // shrunk toward 1 when evidence is thin. Adaptive buffer grows
@@ -208,19 +303,35 @@
           weekdayFactor = Math.min(1.3, Math.max(0.7, 1 + (raw - 1) * weight));
         }
       }
-      const servedVals = d.series.map((r) => r.served);
-      const mean = servedVals.reduce((a, b) => a + b, 0) / servedVals.length;
-      const sd = Math.sqrt(servedVals.reduce((a, b) => a + (b - mean) ** 2, 0) / servedVals.length);
-      const cv = mean > 0 ? sd / mean : 0;
-      const buffer = 1 + Math.min(0.15, Math.max(0.03, cv * 0.5));
+
+      const baseBuffer = baseBufferFromServed(d.series.map((r) => r.served));
+      const adjustedBuffer = adjustBuffer(baseBuffer, serviceLevel);
+      const buffer = 1 + adjustedBuffer;
       const forecastServed = avgServed * weekdayFactor;
       const tomorrowPrep = round1(Math.min(forecastServed * buffer, avgPrepared));
       const suggestedPrepReductionPerDay = round1(Math.max(0, avgPrepared - tomorrowPrep));
+
       const reviewReasons = [];
       if (d.served === 0) reviewReasons.push("zero served - review before cooking none");
       if (leftoverRate === 0 && d.served > 0) reviewReasons.push("sold out - demand may be understated");
       if (days < 3) reviewReasons.push("low sample (" + days + (days === 1 ? " day" : " days") + ")");
       if (forecastFallback) reviewReasons.push("weekday forecast fallback");
+      if (categoryConflict) reviewReasons.push("conflicting categories for this dish");
+      if (categoryIsUnknown) reviewReasons.push("category unknown - CO2e scenario excluded");
+
+      const manualCheckReasons = [];
+      if (tomorrowPrep === 0) manualCheckReasons.push("tomorrow's prep is 0 kg");
+      if (d.served === 0) manualCheckReasons.push("zero served");
+      if (forecastFallback) manualCheckReasons.push("weekday forecast fallback");
+      if (days < 3) manualCheckReasons.push("fewer than 3 serving days");
+      if (categoryIsUnknown) manualCheckReasons.push("category unknown - CO2e scenario excluded");
+      const manualCheck = manualCheckReasons.length > 0;
+
+      const warmFactorKgPerKg = categoryIsUnknown ? null : WARM_FACTORS[category];
+      const warmScenarioKgPerDay = categoryIsUnknown
+        ? null
+        : round1(suggestedPrepReductionPerDay * warmFactorKgPerKg);
+
       return {
         dish: d.dish,
         days,
@@ -236,16 +347,21 @@
         cutPerDay: suggestedPrepReductionPerDay, // legacy alias
         soldOut: leftoverRate === 0,
         weekdayFactor: Math.round(weekdayFactor * 100) / 100,
-        bufferPct: Math.round((buffer - 1) * 1000) / 10,
+        bufferPct: Math.round(adjustedBuffer * 1000) / 10,
         forecastDay,
         targetDate,
         forecastFallback,
         forecastNote,
         needsReview: reviewReasons.length > 0,
         reviewReasons,
-        // Example-only conversion, not a measured saving:
-        // 2.5 kg CO2e per kg of suggested prep reduction.
-        co2eIllustrativePerDay: round1(suggestedPrepReductionPerDay * 2.5),
+        category,
+        warmFactorKgPerKg,
+        warmScenarioKgPerDay,
+        // Legacy field now points at the WARM scenario estimate.
+        co2eIllustrativePerDay: warmScenarioKgPerDay,
+        manualCheck,
+        manualCheckReasons,
+        evidenceLines: d.lines.slice().sort((a, b) => a - b),
       };
     });
 
@@ -260,8 +376,11 @@
     const leftoverPerDay = dishes.reduce((s, d) => s + d.avgLeftover, 0);
     const suggestedPrepReductionPerDay = dishes.reduce((s, d) => s + d.suggestedPrepReductionPerDay, 0);
     const preparedPerDay = dishes.reduce((s, d) => s + d.avgPrepared, 0);
+    const warmScenarioKgPerDay = round1(
+      dishes.reduce((s, d) => s + (d.warmScenarioKgPerDay == null ? 0 : d.warmScenarioKgPerDay), 0)
+    );
 
-    return {
+    const result = {
       dishes,
       totals: {
         dishCount: dishes.length,
@@ -276,7 +395,12 @@
         suggestedPrepReductionShare: preparedPerDay > 0 ? suggestedPrepReductionPerDay / preparedPerDay : 0,
         cutShare: preparedPerDay > 0 ? suggestedPrepReductionPerDay / preparedPerDay : 0, // legacy alias
         worstDish: dishes.length ? dishes[0].dish : null,
-        co2eIllustrativePerDay: round1(suggestedPrepReductionPerDay * 2.5),
+        warmScenarioKgPerDay,
+        // Legacy field now points at the WARM scenario estimate.
+        co2eIllustrativePerDay: warmScenarioKgPerDay,
+        warmUnknownDishCount: dishes.filter((d) => d.warmFactorKgPerKg == null).length,
+        manualCheckCount: dishes.filter((d) => d.manualCheck).length,
+        serviceLevel,
         forecastDay,
         targetDate,
         latestRecordDate,
@@ -285,11 +409,169 @@
         reviewDishCount: dishes.filter((d) => d.needsReview).length,
       },
     };
+    result.backtest = backtest(rows, options);
+    return result;
+  }
+
+  /*
+   * Prior-only backtest. Each dish is sorted by date then line number.
+   * A record is evaluated only when its dish has at least 3 prior records
+   * and at least 1 prior record on the same weekday. No later data is used.
+   */
+  function backtest(rows, options) {
+    rows = rows || [];
+    options = options || {};
+    const serviceLevel = getServiceLevel(options);
+    const dated = rows.filter((r) => r && isValidIsoDate(r.date));
+    const groups = new Map();
+    for (const r of dated) {
+      if (!groups.has(r.dish)) groups.set(r.dish, []);
+      groups.get(r.dish).push(r);
+    }
+
+    const dishSummaries = [];
+    let totalEvaluatedDays = 0;
+    let totalNaiveAbs = 0;
+    let totalRuleAbs = 0;
+    let totalNaiveLeftover = 0;
+    let totalRuleLeftover = 0;
+    let totalNaiveShortageDays = 0;
+    let totalRuleShortageDays = 0;
+    const dailyMap = new Map();
+
+    for (const [dishName, records] of groups) {
+      records.sort((a, b) =>
+        a.date.localeCompare(b.date) ||
+        ((Number.isFinite(a.lineNo) ? a.lineNo : 0) - (Number.isFinite(b.lineNo) ? b.lineNo : 0))
+      );
+
+      let evaluatedDays = 0;
+      let naiveAbsSum = 0;
+      let ruleAbsSum = 0;
+      let naiveLeftoverSum = 0;
+      let ruleLeftoverSum = 0;
+      let naiveShortageDays = 0;
+      let ruleShortageDays = 0;
+
+      for (let i = 0; i < records.length; i++) {
+        const prior = records.slice(0, i);
+        if (prior.length < 3) continue;
+
+        const record = records[i];
+        const recordWeekday = weekdayOfIso(record.date);
+        const sameWeekday = prior.filter((r) => weekdayOfIso(r.date) === recordWeekday);
+        if (sameWeekday.length === 0) continue;
+
+        const priorMeanPrepared = prior.reduce((s, r) => s + r.prepared, 0) / prior.length;
+        const priorAvgServed = prior.reduce((s, r) => s + r.served, 0) / prior.length;
+
+        let weekdayFactor = 1;
+        if (priorAvgServed > 0) {
+          const sameAvgServed = sameWeekday.reduce((s, r) => s + r.served, 0) / sameWeekday.length;
+          const raw = sameAvgServed / priorAvgServed;
+          const weight = sameWeekday.length / (sameWeekday.length + 2);
+          weekdayFactor = Math.min(1.3, Math.max(0.7, 1 + (raw - 1) * weight));
+        }
+
+        const baseBuffer = baseBufferFromServed(prior.map((r) => r.served));
+        const adjustedBuffer = adjustBuffer(baseBuffer, serviceLevel);
+        const forecastServed = priorAvgServed * weekdayFactor;
+        const naivePrep = priorMeanPrepared;
+        const rulePrep = Math.min(forecastServed * (1 + adjustedBuffer), priorMeanPrepared);
+
+        const actualServed = record.served;
+        const actualLeftover = Math.max(record.prepared - actualServed, 0);
+        const naiveLeftover = Math.max(naivePrep - actualServed, 0);
+        const ruleLeftover = Math.max(rulePrep - actualServed, 0);
+        const naiveAbsError = Math.abs(naivePrep - actualServed);
+        const ruleAbsError = Math.abs(rulePrep - actualServed);
+        const naiveShortage = naivePrep < actualServed;
+        const ruleShortage = rulePrep < actualServed;
+
+        evaluatedDays += 1;
+        naiveAbsSum += naiveAbsError;
+        ruleAbsSum += ruleAbsError;
+        naiveLeftoverSum += naiveLeftover;
+        ruleLeftoverSum += ruleLeftover;
+        if (naiveShortage) naiveShortageDays += 1;
+        if (ruleShortage) ruleShortageDays += 1;
+
+        if (!dailyMap.has(record.date)) {
+          dailyMap.set(record.date, {
+            date: record.date,
+            actualLeftover: 0,
+            naiveLeftover: 0,
+            ruleLeftover: 0,
+          });
+        }
+        const day = dailyMap.get(record.date);
+        day.actualLeftover += actualLeftover;
+        day.naiveLeftover += naiveLeftover;
+        day.ruleLeftover += ruleLeftover;
+      }
+
+      if (evaluatedDays > 0) {
+        dishSummaries.push({
+          dish: dishName,
+          evaluatedDays,
+          naiveMae: round2(naiveAbsSum / evaluatedDays),
+          ruleMae: round2(ruleAbsSum / evaluatedDays),
+          naiveLeftoverPerDay: round1(naiveLeftoverSum / evaluatedDays),
+          ruleLeftoverPerDay: round1(ruleLeftoverSum / evaluatedDays),
+          naiveShortageDays,
+          ruleShortageDays,
+        });
+        totalEvaluatedDays += evaluatedDays;
+        totalNaiveAbs += naiveAbsSum;
+        totalRuleAbs += ruleAbsSum;
+        totalNaiveLeftover += naiveLeftoverSum;
+        totalRuleLeftover += ruleLeftoverSum;
+        totalNaiveShortageDays += naiveShortageDays;
+        totalRuleShortageDays += ruleShortageDays;
+      }
+    }
+
+    if (totalEvaluatedDays === 0) {
+      return {
+        evaluatedDays: 0,
+        naiveMae: 0,
+        ruleMae: 0,
+        naiveLeftoverPerDay: 0,
+        ruleLeftoverPerDay: 0,
+        naiveShortageDays: 0,
+        ruleShortageDays: 0,
+        daily: [],
+        dishes: [],
+        byDish: [],
+      };
+    }
+
+    const daily = [...dailyMap.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({
+        date: d.date,
+        actualLeftover: round1(d.actualLeftover),
+        naiveLeftover: round1(d.naiveLeftover),
+        ruleLeftover: round1(d.ruleLeftover),
+      }));
+
+    return {
+      evaluatedDays: totalEvaluatedDays,
+      naiveMae: round2(totalNaiveAbs / totalEvaluatedDays),
+      ruleMae: round2(totalRuleAbs / totalEvaluatedDays),
+      naiveLeftoverPerDay: round1(totalNaiveLeftover / totalEvaluatedDays),
+      ruleLeftoverPerDay: round1(totalRuleLeftover / totalEvaluatedDays),
+      naiveShortageDays: totalNaiveShortageDays,
+      ruleShortageDays: totalRuleShortageDays,
+      daily,
+      dishes: dishSummaries,
+      byDish: dishSummaries,
+    };
   }
 
   function resultsCsv(result) {
     const t = result.totals;
-    const head = "plan_target_date,plan_weekday,data_source,dish,days,avg_prepared_kg,avg_served_kg,avg_leftover_kg,leftover_rate_pct,suggested_prep_kg,suggested_prep_reduction_kg_per_day,review_flag";
+    const head = "plan_target_date,plan_weekday,data_source,dish,days,avg_prepared_kg,avg_served_kg,avg_leftover_kg,leftover_rate_pct,suggested_prep_kg,suggested_prep_reduction_kg_per_day,review_flag,category,warm_scenario_kg_co2e_per_day,manual_check,evidence_lines";
     const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
     const lines = result.dishes.map((d) => [
       t.targetDate || "not dated (average fallback)",
@@ -304,6 +586,10 @@
       d.tomorrowPrep.toFixed(1),
       d.suggestedPrepReductionPerDay.toFixed(1),
       q(d.needsReview ? "Review: " + d.reviewReasons.join("; ") : ""),
+      q(d.category == null ? "" : d.category),
+      d.warmScenarioKgPerDay == null ? "" : d.warmScenarioKgPerDay.toFixed(1),
+      q(d.manualCheck ? "Manual check: " + d.manualCheckReasons.join("; ") : ""),
+      q((d.evidenceLines || []).join(";")),
     ].join(","));
     return [head, ...lines].join("\n") + "\n";
   }
@@ -313,14 +599,25 @@
    * the whole input: result is null and download is not allowed, so a
    * previous plan can never linger behind new, bad data.
    */
-  function evaluateInput(text, sourceLabel) {
+  function evaluateInput(text, sourceLabel, options) {
     const parsed = parseCsv(text);
     if (parsed.errors.length || !parsed.rows.length) {
       return { ok: false, errors: parsed.errors, rows: [], result: null, canDownload: false };
     }
-    const result = analyse(parsed.rows, { sourceLabel });
+    const opts = Object.assign({}, options || {});
+    if (sourceLabel) opts.sourceLabel = sourceLabel;
+    else if (!opts.sourceLabel) opts.sourceLabel = "User-provided records";
+    const result = analyse(parsed.rows, opts);
     return { ok: true, errors: [], rows: parsed.rows, result, canDownload: true };
   }
 
-  return { parseCsv, analyse, resultsCsv, evaluateInput, SAFETY_BUFFER };
+  return {
+    parseCsv,
+    analyse,
+    backtest,
+    resultsCsv,
+    evaluateInput,
+    SAFETY_BUFFER,
+    WARM_FACTORS,
+  };
 });
